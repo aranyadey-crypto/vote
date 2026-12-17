@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voting and fire safety monitor</title>
+<style>
+:root { --bg:#eef1f4; --card:#fff; --ink:#17232f; --bar:#2457a6; --ok:#1d7a4c; --bad:#c62828; --line:#d3dae1; color-scheme:light dark }
+@media (prefers-color-scheme:dark) { :root { --bg:#121a23; --card:#1b2632; --ink:#e8eef4; --bar:#6c9fe8; --line:#33414f } }
+body { margin:0 auto; max-width:760px; padding:16px; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+h1 { font-size:1.4rem } h2 { font-size:1.1rem; margin-top:28px }
+#status { padding:16px; border-radius:8px; background:var(--ok); color:#fff; font-size:1.3rem; font-weight:700 }
+#status.fire { background:var(--bad) } #status.off { background:#666 }
+.row { display:grid; grid-template-columns:72px 1fr 32px; gap:10px; align-items:center; margin:8px 0 }
+.track { background:var(--line); height:20px } .fill { background:var(--bar); height:100% }
+.box { max-height:360px; overflow:auto; background:var(--card); border-radius:8px }
+table { width:100%; border-collapse:collapse } td { padding:8px 12px; border-bottom:1px solid var(--line) }
+a { color:var(--bar) }
+</style>
+</head>
+<body>
+<h1>Voting and fire safety monitor</h1>
+<div id="status" class="off" role="status">Connecting…</div>
+<h2 id="total">Votes</h2>
+<div id="bars"></div>
+<h2>Activity log</h2>
+<div class="box"><table><tbody id="rows"></tbody></table></div>
+<p><a href="/api/logs.csv">Download log as CSV</a></p>
+<script>
+const $ = id => document.getElementById(id);
+const names = { fire_on:'Fire alarm triggered', fire_off:'Fire alarm cleared', exit_open:'Fire exit opened', exit_closed:'Fire exit closed' };
+
+async function refresh() {
+  try {
+    const logs = await (await fetch('/api/logs')).json();
+    const last = (a, b) => logs.filter(l => l.event === a || l.event === b).sort((x, y) => x.at - y.at).pop()?.event;
+    const fire = last('fire_on', 'fire_off') === 'fire_on';
+    const exit = last('exit_open', 'exit_closed') === 'exit_open';
+    $('status').className = fire ? 'fire' : '';
+    $('status').textContent = (fire ? 'Fire alarm active' : 'No fire alarm') + '. Exit ' + (exit ? 'open.' : 'closed.');
+
+    const counts = [1,2,3,4,5,6].map(n => logs.filter(l => l.option === n).length);
+    const max = Math.max(1, ...counts);
+    $('total').textContent = 'Votes: ' + counts.reduce((a, b) => a + b);
+    $('bars').innerHTML = counts.map((c, i) =>
+      `<div class="row"><span>Option ${i+1}</span><div class="track"><div class="fill" style="width:${c/max*100}%"></div></div><span>${c}</span></div>`).join('');
+
+    $('rows').innerHTML = [...logs].sort((a, b) => b.at - a.at).slice(0, 100).map(l =>
+      `<tr><td>${l.event === 'vote' ? 'Vote for option ' + Number(l.option) : names[l.event]}</td><td>${l.time}</td></tr>`).join('')
+      || '<tr><td>No activity yet. Press a voting button to test.</td></tr>';
+  } catch {
+    $('status').className = 'off';
+    $('status').textContent = 'Server unreachable. Check that server.js is running.';
+  }
+  setTimeout(refresh, 1500);
+}
+refresh();
+</script>
+</body>
+</html>
