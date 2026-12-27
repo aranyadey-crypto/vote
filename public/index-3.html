@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Voting and fire safety monitor</title>
+<style>
+:root { --bg:#eef1f4; --card:#fff; --ink:#17232f; --bar:#2457a6; --ok:#1d7a4c; --bad:#c62828; --warn:#b26a00; --line:#d3dae1; color-scheme:light dark }
+@media (prefers-color-scheme:dark) { :root { --bg:#121a23; --card:#1b2632; --ink:#e8eef4; --bar:#6c9fe8; --line:#33414f; --bad:#ff7b72; --warn:#e3a33b } }
+body { margin:0 auto; max-width:760px; padding:16px; background:var(--bg); color:var(--ink); font:16px/1.5 system-ui,sans-serif }
+h1 { font-size:1.4rem } h2 { font-size:1.1rem; margin-top:28px }
+#status { padding:16px; border-radius:8px; background:var(--ok); color:#fff; font-size:1.3rem; font-weight:700 }
+#status.fire { background:#c62828 } #status.warn { background:#b26a00 } #status.off { background:#666 }
+.row { display:grid; grid-template-columns:56px 1fr 36px; gap:10px; align-items:center; margin:8px 0 }
+.track { background:var(--line); height:20px } .fill { background:var(--bar); height:100% }
+.box { max-height:420px; overflow:auto; background:var(--card); border-radius:8px }
+table { width:100%; border-collapse:collapse } td { padding:8px 12px; border-bottom:1px solid var(--line) }
+td.when { white-space:nowrap; text-align:right }
+tr.alert td:first-child { color:var(--bad); font-weight:700 } tr.warn td:first-child { color:var(--warn); font-weight:700 }
+a { color:var(--bar) } small { opacity:.7 }
+</style>
+</head>
+<body>
+<h1>Voting and fire safety monitor</h1>
+<div id="status" class="off" role="status">Connecting…</div>
+<h2 id="total">Votes</h2>
+<div id="bars"></div>
+<h2>Activity log</h2>
+<div class="box"><table><tbody id="rows"></tbody></table></div>
+<p><a href="#" id="csv">Download full log as CSV</a> <small id="updated"></small></p>
+<script>
+const DB = 'PASTE_DATABASE_URL';  // e.g. https://my-project-default-rtdb.firebaseio.com
+const PARTIES = ['BNP', 'JAM', 'NCP', 'IAB', 'JP', 'GOP', 'GSA', 'BKM', 'BJP'];
+const TEXT = {
+  vote: 'Vote cast', vote_denied: 'Vote blocked: voter not approved', approve: 'Voter approved',
+  fire_on: 'FIRE ALERT: fire detected', fire_off: 'Fire alarm cleared',
+  exit_open: 'Safety exit opened', exit_closed: 'Safety exit closed',
+  two_persons_on: 'Warning: two persons at the booth', two_persons_off: 'Booth back to one person',
+  reset: 'Votes reset'
+};
+const LEVEL = { fire_on: 'alert', exit_open: 'warn', two_persons_on: 'warn', vote_denied: 'warn' };
+const $ = id => document.getElementById(id);
+let latest = [];
+
+const party = l => (l.event === 'vote' || l.event === 'vote_denied') ? (PARTIES[l.option - 1] || '') : '';
+const describe = l => (TEXT[l.event] || 'Unknown event') + (party(l) ? ' (' + party(l) + ')' : '');
+const csvCell = s => '"' + String(s).replace(/"/g, '""') + '"';
+
+async function refresh() {
+  try {
+    if (DB.includes('PASTE')) throw new Error('Set the database URL in index.html');
+    const r = await fetch(DB + '/logs.json');
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const raw = await r.json() || {};
+    const logs = latest = Object.values(raw).map(l => {
+      const at = l.received - (l.age_ms || 0);
+      return { event: l.event, option: l.option > 0 ? l.option : null, at,
+               time: new Date(at).toLocaleString('en-GB', { timeZone: 'Asia/Dhaka', hour12: true }) };
+    }).sort((a, b) => a.at - b.at);
+
+    const isOn = (on, off) => logs.filter(l => l.event === on || l.event === off).pop()?.event === on;
+    const fire = isOn('fire_on', 'fire_off');
+    const exit = isOn('exit_open', 'exit_closed');
+    $('status').className = fire ? 'fire' : exit ? 'warn' : '';
+    $('status').textContent = (fire ? 'FIRE ALERT: fire detected. ' : 'No fire alarm. ') + 'Safety exit ' + (exit ? 'OPEN.' : 'closed.');
+
+    const resetAt = Math.max(0, ...logs.filter(l => l.event === 'reset').map(l => l.at));
+    const counts = PARTIES.map((_, i) => logs.filter(l => l.event === 'vote' && l.option === i + 1 && l.at > resetAt).length);
+    const max = Math.max(1, ...counts);
+    $('total').textContent = 'Votes: ' + counts.reduce((a, b) => a + b, 0);
+    $('bars').innerHTML = counts.map((c, i) =>
+      `<div class="row"><span>${PARTIES[i]}</span><div class="track"><div class="fill" style="width:${c / max * 100}%"></div></div><span>${c}</span></div>`).join('');
+
+    $('rows').innerHTML = [...logs].reverse().slice(0, 200).map(l =>
+      `<tr class="${LEVEL[l.event] || ''}"><td>${describe(l)}</td><td class="when">${l.time}</td></tr>`).join('')
+      || '<tr><td>No activity yet. Press a key on the voting box to test.</td></tr>';
+    $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka' });
+  } catch (err) {
+    $('status').className = 'off';
+    $('status').textContent = String(err.message).includes('Set the') ? err.message : 'Cannot reach Firebase. Check the database URL and your internet.';
+  }
+  setTimeout(refresh, 1500);
+}
+
+$('csv').onclick = e => {
+  e.preventDefault();
+  const rows = latest.map(l => [csvCell(l.time), l.event, party(l), csvCell(TEXT[l.event] || 'Unknown event')].join(','));
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([['time,event,party,description', ...rows].join('\n')], { type: 'text/csv' }));
+  a.download = 'voting-log.csv';
+  a.click();
+};
+refresh();
+</script>
+</body>
+</html>

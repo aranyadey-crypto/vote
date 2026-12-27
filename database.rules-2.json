@@ -1,0 +1,16 @@
+{
+  "rules": {
+    "logs": {
+      ".read": true,
+      "$id": {
+        ".write": "!data.exists()",
+        ".validate": "newData.hasChildren(['event','option','age_ms','received']) && ((newData.child('event').val() != 'vote' && newData.child('event').val() != 'vote_denied') || newData.child('option').val() >= 1)",
+        "event": { ".validate": "newData.isString() && newData.val().matches(/^(vote|vote_denied|approve|fire_on|fire_off|exit_open|exit_closed|two_persons_on|two_persons_off|reset)$/)" },
+        "option": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 9" },
+        "age_ms": { ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 604800000" },
+        "received": { ".validate": "newData.val() == now" },
+        "$other": { ".validate": false }
+      }
+    }
+  }
+}
