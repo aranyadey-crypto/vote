@@ -32,6 +32,10 @@ a { color:var(--bar) } small { opacity:.7 }
 <div class="box"><table><tbody id="rows"></tbody></table></div>
 <p><a href="#" id="csv">Download full log as CSV</a> <small id="updated"></small></p>
 <script>
+// Shows any page error in the grey banner instead of staying on "Connecting…"
+window.onerror = (msg) => { const s = document.getElementById('status'); s.className = 'off'; s.textContent = 'Page error: ' + msg; };
+</script>
+<script>
 const DB = 'https://evm-system-412ba-default-rtdb.asia-southeast1.firebasedatabase.app';  // e.g. https://my-project-default-rtdb.firebaseio.com
 const PARTIES = ['BNP', 'JAM', 'NCP', 'IAB', 'JP', 'GOP', 'GSA', 'BKM', 'BJP'];
 const TEXT = {
@@ -52,7 +56,10 @@ const csvCell = s => '"' + String(s).replace(/"/g, '""') + '"';
 async function refresh() {
   try {
     if (DB.includes('PASTE')) throw new Error('Set the database URL in index.html');
-    const r = await fetch(DB + '/logs.json');
+    const ctl = new AbortController();
+    const timer = setTimeout(() => ctl.abort(), 8000);
+    const r = await fetch(DB + '/logs.json', { signal: ctl.signal });
+    clearTimeout(timer);
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const raw = await r.json() || {};
     const logs = latest = Object.values(raw).map(l => {
@@ -72,7 +79,7 @@ async function refresh() {
     const max = Math.max(1, ...counts);
     $('total').textContent = 'Votes: ' + counts.reduce((a, b) => a + b, 0);
     $('bars').innerHTML = counts.map((c, i) =>
-      <div class="row"><span>${PARTIES[i]}</span><div class="track"><div class="fill" style="width:${c / max * 100}%"></div></div><span>${c}</span></div>).join('');
+      `<div class="row"><span>${PARTIES[i]}</span><div class="track"><div class="fill" style="width:${c / max * 100}%"></div></div><span>${c}</span></div>`).join('');
 
     const resultEv = logs.filter(l => l.event === 'result' && l.at > resetAt).pop();
     const box = $('result');
@@ -90,12 +97,12 @@ async function refresh() {
     }
 
     $('rows').innerHTML = [...logs].reverse().slice(0, 200).map(l =>
-      <tr class="${LEVEL[l.event] || ''}"><td>${describe(l)}</td><td class="when">${l.time}</td></tr>).join('')
+      `<tr class="${LEVEL[l.event] || ''}"><td>${describe(l)}</td><td class="when">${l.time}</td></tr>`).join('')
       || '<tr><td>No activity yet. Press a key on the voting box to test.</td></tr>';
     $('updated').textContent = 'Updated ' + new Date().toLocaleTimeString('en-GB', { timeZone: 'Asia/Dhaka' });
   } catch (err) {
     $('status').className = 'off';
-    $('status').textContent = String(err.message).includes('Set the') ? err.message : 'Cannot reach Firebase. Check the database URL and your internet.';
+    $('status').textContent = String(err.message).includes('Set the') ? err.message : 'Cannot reach Firebase (' + err.message + '). Check the database URL and your internet.';
   }
   setTimeout(refresh, 1500);
 }
